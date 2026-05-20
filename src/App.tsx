@@ -1,4 +1,3 @@
-import React from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { VTTApplication } from './pages/VTTApplication';
 import { Layout } from './pages/Layout';

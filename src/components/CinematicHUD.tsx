@@ -1,4 +1,3 @@
-import React from 'react';
 import { Shield, Heart, Zap, BookOpen, Briefcase } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
 

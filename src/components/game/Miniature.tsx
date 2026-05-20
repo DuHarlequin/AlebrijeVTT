@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
@@ -10,7 +10,7 @@ export function Miniature({ position = [0, 0, 0] }: { position?: [number, number
   // State for posing (demonstrating decoupled hierarchical rigid posing)
   const [poseTimer, setPoseTimer] = useState(0);
 
-  useFrame((state, delta) => {
+  useFrame((_state, delta) => {
     setPoseTimer((t) => t + delta);
     
     // Simulate changing poses via quaternions (as requested in PDF: Posado Rígido Jerárquico Desacoplado)

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { ViewportCanvas } from '../components/ViewportCanvas';
 import { TacticalToolbar } from '../components/TacticalToolbar';
 import { RightConsole } from '../components/RightConsole';
