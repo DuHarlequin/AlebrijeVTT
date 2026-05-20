@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { MousePointer2, Ruler, EyeOff, Lightbulb, Hexagon } from 'lucide-react';
 
 export function TacticalToolbar() {
