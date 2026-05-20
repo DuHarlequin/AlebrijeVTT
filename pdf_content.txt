@@ -1,0 +1,344 @@
+AlebrijeVTT — Documento Maestro de
+Especificación Técnica Completa
+Manual de Ingeniería de Software Absoluto para el Desarrollo de la Aplicación Web e
+Infraestructura Distribuida
+ESTUDIO PLUMAS Y ASTAS • PRODUCCIÓN TÉCNICA COMPLETA • SYSTEM-AGNOSTIC CORE
+1. Arquitectura de Interfaz y Diseño Estructural de la UI (Frontend Layout)
+El frontend de AlebrijeVTT se concibe como una Single Page Application (SPA) de pantalla completa optimizada para
+renderizado reactivo de baja latencia. El layout elimina los mecanismos de scroll nativos del navegador, implementando
+un control de capas absoluto coordinando el Canvas WebGL de la GPU con elementos HUD desacoplados en CSS. 
+Lienzo Central de Renderizado (Viewport Canvas 2D/3D): Ocupa el 100% del ancho y alto del viewport de la
+ventana ( width: 100vw; height: 100vh; position: absolute; z-index: 1; ). Encargado de capturar directamente
+los  eventos  nativos  del  puntero  ( pointerdown ,  pointermove ,  pointerup ,  wheel ,  contextmenu ).  Estos  eventos
+alimentan las matrices de proyección de cámara y el motor de selección por Raycasting.
+Barra  de  Herramientas  Tácticas  (Lateral  Izquierda): Contenedor  ﬁjo  con  un  ancho  estático  de  50px ,  altura
+completa 100vh , y nivel de capa z-index: 10 . Gobierna la conmutación de estados del ratón del usuario mediante
+un  despachador  central  de  herramientas  (Modo  Selección  de  Miniatura,  Modo  Regla  de  Medición  Euclidiana/
+Manhattan, Herramientas de Máscara para Niebla de Guerra Manual y Pincel de Iluminación Ambiental Dinámica).
+Consola de Eventos, Chat y Dados (Lateral Derecha): Panel con ancho estático e inamovible de 350px , posicionado
+a la derecha de la pantalla ( right: 0; top: 0; height: 100vh; z-index: 10; ). Alberga la cola de renderizado del
+historial del chat de texto enriquecido, el log histórico de eventos de dados y el panel táctil interactivo de lanzamiento
+de la Forja de Dados.
+Dock  Inferior  de  Control  de  Entidades  (HUD  Cinemático): Panel  flotante  con  alineación  horizontal  centrada
+( bottom:  15px;  left:  50%;  transform:  translateX(-50%);  z-index:  20;  position:  absolute; ).  Enlaza  de
+manera reactiva e inmutable las estadísticas vitales de la miniatura actualmente seleccionada (Puntos de Vida, Maná,
+Índice de Armadura, ranuras de equipo de inventario activo y el disparador del Cuaderno del Jugador).
+2. Flujo de Datos, Lógica del Ciclo de Vida y Sincronización
+El estado de una campaña en AlebrijeVTT se maneja mediante una máquina de estados determinista y de mutación de
+una  sola  vía.  Las  interacciones  físicas  o  los  comandos  tácticos  de  los  usuarios  nunca  alteran  los  valores  locales
+directamente; en su lugar, despachan acciones atómicas que son procesadas y validadas por la lógica central del
+servidor antes de ser difundidas. 
+• 
+• 
+• 
+• 
+Estudio Plumas y Astas — AlebrijeVTT Documentación Técnica Uniﬁcada v1.5
+Pág. 1
+2.1 Máquina de Estados del Ciclo de Vida de una Acción
+Fase
+Origen (Emisor)
+Procesamiento y Validación en Servidor
+Mutación del Estado y Sincronización de
+Clientes
+1
+Input del usuario (Click
+en HUD o Ficha de
+Personaje).
+Valida los tokens de autenticación JWT de
+la sesión y comprueba que las macros
+correspondan a propiedades lógicas
+válidas.
+Desactiva temporalmente la escucha de
+inputs en el cliente emisor para mitigar
+condiciones de carrera ( race
+conditions ).
+2
+Invocación de dado físico
+en Viewport Canvas.
+Registra la petición de tirada, bloqueando
+secuencialmente el ID del mensaje en la
+cola del chat para evitar desorden
+cronológico.
+Ejecuta de manera aislada la simulación
+cinemática de colisión de cuerpos rígidos
+del dado en la GPU del emisor.
+3
+Resolución de colisiones
+por Raycasting térmico.
+Evalúa los metadatos YAML asociados a la
+entidad defensora o atacante, ejecutando
+las fórmulas aritméticas de daño,
+mitigación o curación.
+Escribe los resultados atómicos de
+manera persistente en la base de datos
+de la campaña activa empleando SQLite/
+IndexedDB.
+4
+Difusión del Estado
+Global Mutado (Payload).
+Serializa y transmite el nuevo estado en
+formato binario optimizado a través del
+bus de comunicación WebSocket/
+WebRTC.
+Inicia los shaders de efectos visuales
+(VFX), actualiza las barras gráﬁcas del
+HUD y regenera las texturas de la Niebla
+de Guerra local de cada jugador.
+2.2 Estructura JSON Completa del Payload de Sincronización Táctica (UDP/WebRTC)
+{
+  "version": "1.5.0",
+  "timestamp": 1778956901000,
+  "eventId": "evt_tx_99824bc2",
+  "roomCode": "ALB79X",
+  "senderId": "usr_dm_01",
+  "action": {
+    "type": "ENTITY_TRANSFORM_UPDATE",
+    "payload": {
+      "entityId": "mini_alebrije_09",
+      "transform": {
+        "position": { "x": 42.15, "y": 0.00, "z": -12.84 },
+        "rotation": [0.0, 0.7071068, 0.0, 0.7071068],
+        "scale": { "x": 1.0, "y": 1.0, "z": 1.0 }
+      },
+      "gridCell": { "row": 14, "col": 22, "layer": 0 },
+      "kinematics": {
+        "velocity": { "x": 0.0, "y": 0.0, "z": 0.0 },
+        "isMoving": false,
+        "interpolationType": "LERP"
+      },
+      "visibility": {
+        "hiddenByDM": false,
+        "layerMask": 1,
+        "detectedByTokens": ["token_hero_01", "token_hero_02"]
+      }
+    }
+  }
+}
+Estudio Plumas y Astas — AlebrijeVTT Documentación Técnica Uniﬁcada v1.5
+Pág. 2
+3. Arquitectura del Motor Gráfico: Miniaturas Estáticas Articuladas
+Para eliminar el impacto crítico en el rendimiento de la CPU y la GPU ocasionado por el cómputo de transformaciones de
+mallas deformadas por esqueletos tradicionales (Skinning de matrices óseas por vértice) cuando decenas de criaturas
+ocupan el tablero de forma simultánea, AlebrijeVTT implementa un enfoque de  Posado Rígido de Transformación
+Jerárquica Desacoplada. 
+Los  modelados  tridimensionales  de  las  miniaturas  se  exportan  en  formato  comprimido  .glb  desde  Blender
+estructurando las partes del cuerpo como objetos y mallas geométricas rígidas separadas de forma estricta, unidas en
+un árbol de nodos lógicos jerárquicos. Al importar un archivo, el motor de AlebrijeVTT lee el árbol de transformación del
+archivo  y  calcula  dinámicamente  la  matriz  de  mundo  (W)  ﬁnal  para  cualquier  nodo  terminal  concatenando
+recursivamente las matrices de transformación local de sus ancestros directos: 
+WExtremidad = LRaíz/Torso × LHombro/Brazo × LCodo/Antebrazo × LMuñeca/Mano
+Esta técnica permite que los datos necesarios para almacenar, recrear e interpolar una pose compleja en cualquier
+pantalla  consistan  simplemente  en  un  mapa  compacto  de  cuaterniones  de  rotación,  eludiendo  la  necesidad  de
+transmitir flujos de animación densos por la red. 
+3.1 Estructura del Objeto de Serialización de Poses de Miniatura
+{
+  "entityId": "mini_alebrije_09",
+  "poseId": "combat_stance_aggressive",
+  "timestamp": 1778956901042,
+  "joints": {
+    "Torso_Root": {
+      "rot": [0.0, 0.0707, 0.0, 0.9975],
+      "pos": [0.0, 0.1, 0.0]
+    },
+    "Clavicula_Der": {
+      "rot": [0.1305, 0.0, 0.0, 0.9914],
+      "pos": [0.25, 1.2, 0.0]
+    },
+    "Brazo_Superior_Der": {
+      "rot": [0.3826, 0.0, 0.0, 0.9238],
+      "pos": [0.0, 0.0, 0.0]
+    },
+    "Antebrazo_Der": {
+      "rot": [0.7071, 0.0, 0.0, 0.7071],
+      "pos": [0.0, 0.0, 0.0]
+    },
+    "Cabeza_Nodo": {
+      "rot": [0.0, -0.1305, 0.0, 0.9914],
+      "pos": [0.0, 1.5, 0.0]
+    }
+  }
+}
+4. Sistemas de Ambiente, Niebla de Guerra y Enmascaramiento de Datos
+4.1 Iluminación Dinámica PBR y Mapas de Sombras
+El sombreador del terreno y las miniaturas implementa un modelo de iluminación física realista (PBR) simpliﬁcado para
+fragmentos WebGL. El motor soporta iluminación global parametrizada (ciclos de tiempo día/noche con interpolación de
+color ambiental) y fuentes de luz puntuales dinámicas atenuadas cuadráticamente según la distancia física real: 
+Estudio Plumas y Astas — AlebrijeVTT Documentación Técnica Uniﬁcada v1.5
+Pág. 3
+Intensidad(d) = I0 / (1.0 + β × d + γ × d2)
+Las sombras proyectadas en tiempo real se resuelven mediante mapas de sombras en cascada (Cascaded Shadow Maps
+- CSM) de 2048x2048  píxeles de resolución, restringidos estrictamente al cono de visualización o frustum de la cámara
+activa de cada cliente para ahorrar llamadas de renderizado innecesarias. 
+4.2 Algoritmo Radial de Niebla de Guerra Geométrica de Dos Capas
+La Niebla de Guerra se compone de dos matrices bidimensionales superpuestas: la  Niebla Permanente (áreas nunca
+exploradas, representadas en negro sólido) y la  Niebla de Retorno/Dinámica (áreas exploradas previamente donde el
+personaje no tiene presencia visual en ese instante, renderizadas con un factor de atenuación alfa del 50% ). 
+Para computar la visibilidad en tiempo real, cada miniatura conﬁgurada con un radio de visión ejecuta un barrido
+angular radial de segmentos geométricos ( 2D Raycasting Sweep ) desde su centro focal en el plano de la cuadrícula. Los
+rayos se interceptan contra segmentos lineales deﬁnidos estricta y previamente como oclusores de visión (muros,
+puertas cerradas o elementos estructurales). Las coordenadas de colisión resultantes de los rayos delimitan un polígono
+de luz regular. Este polígono se dibuja dentro de una textura dinámica interna (Render Target Texture) de baja resolución
+conectada directamente al canal alfa del shader de la superﬁcie del mapa del juego. 
+4.3 Visión Nocturna Mediante Manipulación de Fragmentos en GPU
+Cuando una criatura posee el atributo de Visión Nocturna habilitado en sus metadatos lógicos, el motor de renderizado
+local del cliente intercepta la textura de oclusión de la niebla. Dentro del rango matemático del radio de visión en la
+oscuridad de la criatura, el Fragment Shader altera el cálculo cromático del píxel multiplicándolo por una matriz de
+ganancia lumínica de luminancia verde/blanco y negro en escala de grises: 
+// Fragmento del Core Shader de Visión Nocturna en WebGL / GLSL
+precision mediump float;
+varying vec2 vUv;
+uniform sampler2D uBaseTexture;
+uniform float uNightVisionRadius;
+uniform float uTokenDistance;
+void main() {
+  vec4 colorBase = texture2D(uBaseTexture, vUv);
+  if (uTokenDistance <= uNightVisionRadius) {
+    float luminancia = dot(colorBase.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 colorVisionNocturna = vec3(luminancia * 0.4, luminancia * 0.9, luminancia * 0.4);
+    gl_FragColor = vec4(mix(colorBase.rgb, colorVisionNocturna, 0.75), colorBase.a);
+  } else {
+    gl_FragColor = colorBase * 0.1; // Área fuera del rango en completa penumbra
+  }
+}
+4.4 Abstracción y Enmascaramiento Selectivo de Información de Servidor
+Para impedir que los usuarios con conocimientos técnicos inspeccionen los payloads de red mediante las herramientas
+de desarrollo del navegador ( F12 Network Sniffing ) y obtengan ventajas tácticas (metagaming), el backend de la
+aplicación web implementa un ﬁltro de enmascaramiento selectivo de objetos de datos en el servidor de sockets antes
+de la difusión: 
+Si una miniatura enemiga está en estado "Oculto" o "No Descubierto" en la interfaz del DM, el backend elimina por
+completo los nodos de su existencia del JSON de difusión general enviado a los jugadores.
+Si  la  miniatura  es  visible  pero  clasiﬁcada  como  "Criatura  Desconocida",  el  payload  de  sincronización  extirpa
+limpiamente los campos numéricos exactos de currentHP , maxHP , armorClass , y su lista interna de habilidades o
+inventario, sustituyéndolos por indicadores booleanos genéricos ( "healthStatus": "UNKN" ). La barra de vida en el
+HUD del jugador se dibuja vacía o con un signo de interrogación, mientras que en la pantalla del DM se renderizan los
+valores matemáticos exactos en tiempo real.
+• 
+• 
+Estudio Plumas y Astas — AlebrijeVTT Documentación Técnica Uniﬁcada v1.5
+Pág. 4
+5. Subsistemas Avanzados: Forja de Dados, Homebrewery e Inventarios
+5.1 Forja de Dados: Personalización y Empaquetamiento Binario
+El editor estético de dados permite mapear de manera personalizada canales de texturas sobre mallas poligonales
+limpias de dados d4, d6, d8, d10, d12 y d20. Soporta la inyección de mapas difusos (Albedo), mapas de normales en
+espacio de tangente (para hendiduras, texturas de piedra o grabados rúnicos en relieve), y mapas emisivos acoplados a
+un efecto Bloom de postprocesado para simular brillo mágico en tiradas críticas. 
+La conﬁguración cosmética de un dado personalizado se exporta e importa mediante un archivo de extensión única con
+estructura JSON de empaquetamiento serializado. Los archivos de imagen de las texturas se transforman a cadenas de
+texto codiﬁcadas en formato Base64 con preﬁjos MIME de datos válidos para permitir una persistencia limpia en bases
+de datos relacionales estándar y facilitar el intercambio entre la comunidad de usuarios. 
+5.2 Intérprete y Compilador Literario Estilo Homebrewery
+El cuaderno y creador de contenido integra un editor de texto bidireccional en tiempo real que procesa sintaxis
+Markdown  estándar  enriquecida  con  selectores  de  contenedores  con  clases  CSS  de  maquetación  avanzada
+(reproduciendo columnas dobles, tablas con bordes de ﬁligrana envejecidos, capitulares góticas y cajas de notas
+informativas idénticas a los manuales oﬁciales de juegos de rol de fantasía). 
+El compilador analiza sintácticamente el encabezado de metadatos (Front Matter) delimitado por triples guiones ( --- )
+escrito en formato YAML al inicio del archivo. Al guardarse el documento, el motor compila este texto, extrae las llaves
+de datos y genera automáticamente objetos e instancias lógicas interactivas vinculadas en la base de datos de la partida:
+---
+targetType: "MONSTER_NPC"
+systemAgnosticId: "sa_creature_049"
+entityName: "Acechador de las Agujas"
+baseStats:
+  health: { current: 84, max: 84 }
+  armor: 16
+  speed: "40ft"
+inventory:
+  - id: "item_gold_pouch"
+    quantity: 120
+  - id: "item_cursed_dagger"
+    quantity: 1
+abilities:
+  - name: "Zarpazo Umbrío"
+    diceFormula: "2d6 + 4"
+    damageType: "NECROTIC"
+---
+# Acechador de las Agujas
+*Una abominación nacida del tejido descartado de los alebrijes olvidados.*
+El acechador caza exclusivamente en áreas cubiertas por la **Niebla Permanente**. 
+Cuando realiza su ataque de [Zarpazo Umbrío](~dice:2d6+4) inflige terror en su objetivo.
+5.3 Gestión de Inventarios por Peso Volumétrico, Bolsa de Oro y Cuaderno
+La gestión del equipamiento calcula en tiempo real las restricciones de transporte físicas del personaje sumando las
+masas individuales de los ítems registrados. La  Bolsa de Oro se calcula algorítmicamente dentro de este sistema
+aplicando un factor de conversión de peso estandarizado conﬁgurable en las variables globales de la campaña (por
+defecto, 50 monedas = 1 libra de peso físico): 
+PesoTotalInventario = ∑ (MasaÍtem (i) × Cantidad(i)) + (CantidadMonedas / 50.0)
+Estudio Plumas y Astas — AlebrijeVTT Documentación Técnica Uniﬁcada v1.5
+Pág. 5
+Si el  PesoTotalInventario supera el umbral del peso máximo de carga determinado por los atributos de la criatura, el
+motor  del  backend  altera  de  manera  automática  el  flag  de  estado  del  token  aplicando  la  penalización  de
+*Sobrecargado*, reduciendo a la mitad su velocidad de desplazamiento en la cuadrícula y emitiendo un reborde de
+advertencia ámbar parpadeante en su HUD inferior. 
+El Cuaderno del Jugador funciona bajo un principio de aislamiento y soberanía de datos local absoluta. Las entradas de
+diario secretas y las notas de campaña personales se escriben directamente en una tabla aislada dentro de la base de
+datos local del cliente ( IndexedDB ) del navegador del jugador. El Director de Juego no tiene visibilidad ni acceso de
+lectura a estas tablas de datos privadas, garantizando el secreto de los planes y estrategias del jugador. Las notas solo se
+comparten en el chat global mediante un botón de exportación explícito controlado por el propio jugador. 
+6. Topología de Red, Conectividad Distribuida y Multipantalla
+6.1 Conectividad Remota Multi-Hogar Mediante WebRTC y Servidores de Señalización
+Para soportar sesiones de juego fluidas entre diferentes hogares distribuidos por internet sin obligar al usuario que
+actúa como anﬁtrión a abrir puertos manuales en su router de internet doméstico, AlebrijeVTT implementa una
+topología de red de baja latencia en estrella mediada por protocolos de señalización web avanzados. 
+Fase de Señalización Web (WebSockets): Al abrir la sesión, el DM se conecta a un servidor de orquestación central
+ligero  vía  WebSockets.  Al  crearse  la  sala,  el  servidor  devuelve  un  ID  único  y  mantiene  el  canal  abierto  para
+intercambiar metadatos de red iniciales.
+Intercambio de Oferta/Respuesta SDP y Candidatos ICE: Cuando los jugadores remotos ingresan el código de sala
+desde sus hogares, intercambian especiﬁcaciones lógicas de arquitectura multimedia (Session Description Protocol -
+SDP) y credenciales de red local (Candidatos ICE) de manera cifrada a través del servidor de WebSockets.
+Atravesamiento de Firewalls NAT por STUN/TURN: La infraestructura realiza llamadas automatizadas a servidores
+públicos STUN (Session Traversal Utilities for NAT) para deducir la IP pública real y el puerto expuesto dinámicamente
+por los routers de los usuarios. En escenarios altamente restrictivos donde la red del proveedor de internet utiliza
+arquitecturas CGNAT o NAT simétricas complejas que imposibilitan el enlace directo P2P, la conexión conmuta de
+manera inmediata y transparente a un servidor de retransmisión TURN (Traversal Using Relays around NAT), sirviendo
+de puente de datos de alta velocidad.
+Transporte de Datos en Tiempo Real (Geckos.io / UDP): Una vez abierta la vía de comunicación, todo el tráﬁco de
+datos tácticos intensivos (coordenadas de movimiento paso a paso de miniaturas, rotaciones de cuaterniones, y
+físicas vectoriales de los dados) se transmite empaquetado en formato binario mediante canales de datos WebRTC
+utilizando Geckos.io sobre el protocolo **UDP**, evitando los bloqueos de línea y retardos de retransmisión típicos
+del protocolo TCP.
+6.2 Configuración Local Presencial: Multipantalla Con Dos Monitores
+Para mesas de juego presenciales físicas donde el grupo se reúne en torno a una computadora conectada a una
+segunda pantalla gigante, televisor plano o proyector cenital para el mapa, AlebrijeVTT implementa una arquitectura
+nativa de Espejos de Visualización Desacoplados en Memoria Local que erradica el consumo de ancho de banda de
+internet y anula cualquier retardo de red. 
+El  Director  de  Juego  abre  la  aplicación  web  en  su  monitor  principal  de  control  y  arranca  la  sesión  en  Modo
+Administrador (DM Role).
+El DM presiona el botón del HUD superior denominado "Lanzar Pantalla de Visualización de Jugadores".
+El  sistema  ejecuta  la  invocación  del  navegador:
+ window.open('/session/room_id?role=spectator',
+'AlebrijeVTT_Espejo', 'popup=true,menubar=false,toolbar=false') .
+El DM desplaza físicamente esta nueva ventana emergente limpia hacia el segundo monitor de la mesa y la maximiza
+a pantalla completa nativa del sistema operativo mediante la tecla F11 .
+Ambas ventanas abren de inmediato una tubería de comunicación síncrona en memoria física a través de la API local
+del  navegador  BroadcastChannel.  Toda  alteración  de  la  escena  3D  realizada  por  el  DM  se  replica  de  forma
+1. 
+2. 
+3. 
+4. 
+1. 
+2. 
+3. 
+4. 
+5. 
+Estudio Plumas y Astas — AlebrijeVTT Documentación Técnica Uniﬁcada v1.5
+Pág. 6
+instantánea a nivel de hilo del sistema operativo con una latencia inferior a 1 milisegundo ($<1 ext{ms}$), sin generar
+peticiones de bucle de red hacia internet.
+Cámara Cinemática Guiada y Suavizada: La instancia de visualización de los jugadores tiene los controles manuales
+de  interacción  bloqueados.  Su  bucle  de  cámara  3D  se  desplaza  y  reorienta  automáticamente  mediante
+interpolaciones lineales matemáticas de tipo Lerp siguiendo el foco espacial que el DM decida ﬁjar, o encuadrando
+con suavidad cinematográﬁca la miniatura que posea el turno activo en el secuenciador de iniciativa.
+Filtrado por Capas de Renderizado en GPU: A través de la manipulación de máscaras de capa del motor WebGL
+( Layers Mask ), la ventana de los jugadores omite por completo la ejecución de llamadas de dibujo ( draw calls ) de
+elementos marcados como secretos por el DM, contornos de la niebla de guerra inexplorada, notas de diseño
+flotantes, y las estadísticas de vida reales de monstruos no identiﬁcados, manteniendo el secreto de juego absoluto
+mientras comparte la misma escena tridimensional en memoria.
+Directiva Técnica de Rendimiento de GPU en Contexto Multipantalla
+Al  ejecutar  dos  contextos  gráﬁcos  WebGL  independientes  de  alta  resolución  de  manera  simultánea  en  la  misma
+computadora  y  tarjeta  gráﬁca,  se  debe  restringir  estrictamente  el  bucle  de  dibujado  de  la  pantalla  secundaria  de
+jugadores a un máximo de 60 FPS estables deshabilitando cálculos redundantes de colisiones geométricas de dados o
+físicas de entorno que ya fueron resueltos e integrados en la memoria por la instancia principal de control del DM,
+previniendo sobrecalentamientos térmicos y saturación de la memoria de video (VRAM). 
+6. 
+7. 
+Estudio Plumas y Astas — AlebrijeVTT Documentación Técnica Uniﬁcada v1.5
+Pág. 7
